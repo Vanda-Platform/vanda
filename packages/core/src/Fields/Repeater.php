@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Vanda\Fields;
 
+use Closure;
+use Vanda\Schema\Node;
 use Vanda\Schema\SchemaContext;
+use Vanda\VandaException;
 
 /**
  * A list of rows with the same fields. Child paths are relative to a row:
@@ -21,6 +24,17 @@ use Vanda\Schema\SchemaContext;
  * The value is a list: [['name' => 'Weight', 'value' => '1 kg'], ...]. Child rules
  * are validated for every row ("form.specs.*.name"), and every child cleans its own value
  * (RichText, Upload, Select), so an Upload works inside a row too.
+ *
+ * Rows the server keeps (the blocks of a page, each edited in a modal) are records: ->rowKey() names
+ * the key of a row, ->summary() draws a row and ->rowActions() gives it buttons. The browser then
+ * only reorders and removes them:
+ *
+ *     Repeater::make('form.blocks')
+ *         ->rowKey('uid')
+ *         ->summary(fn (array $block) => Layout::view('admin.block-row', ['block' => $block]))
+ *         ->rowActions(fn (array $block) => [
+ *             ModalToggle::make('Изменить')->icon('pencil')->modal('block')->load($this->loadBlock(...), ['uid' => $block['uid']]),
+ *         ])
  */
 final class Repeater extends Field
 {
@@ -36,6 +50,12 @@ final class Repeater extends Field
     private ?string $itemLabel = null;
 
     private bool $collapsed = false;
+
+    private ?string $rowKey = null;
+
+    private ?Closure $summary = null;
+
+    private ?Closure $rowActions = null;
 
     public function type(): string
     {
@@ -122,6 +142,49 @@ final class Repeater extends Field
     }
 
     /**
+     * Rows are records the server keeps, each with a key under this name, unique in the list
+     * (`uid`, an id). The browser may reorder and remove them and edit only their ->fields();
+     * the rest of a row comes from the server by its key, and a row with a key the server did not
+     * give is dropped. Rows are added by an #[Action], so the list has no «Добавить», «Дублировать»
+     * or «Добавить ниже». Needed by ->summary() and ->rowActions(): their nodes follow a row by its key.
+     */
+    public function rowKey(string $key): static
+    {
+        $this->rowKey = $key;
+
+        return $this;
+    }
+
+    /**
+     * What a record row shows, built on the server for every row: a block of text, a picture,
+     * a Layout::view(). It stands where a block's «№ 1» header would.
+     *
+     *     ->summary(fn (array $row) => Text::make($row['title']))
+     *
+     * @param Closure(array<string, mixed> $row): ?Node $summary
+     */
+    public function summary(Closure $summary): static
+    {
+        $this->summary = $summary;
+
+        return $this;
+    }
+
+    /**
+     * Buttons at the end of a record row, built on the server for every row: a ModalToggle that
+     * ->load()s the row into a modal, a Button whose #[Action] takes the row's key. Give them the
+     * key, not the row's number: the user may have moved the row since the page was built.
+     *
+     * @param Closure(array<string, mixed> $row): list<Node> $actions
+     */
+    public function rowActions(Closure $actions): static
+    {
+        $this->rowActions = $actions;
+
+        return $this;
+    }
+
+    /**
      * The layout in use: the one set, or one field → List, up to four short fields → Table,
      * otherwise Blocks.
      */
@@ -134,6 +197,7 @@ final class Repeater extends Field
         $short = array_filter($this->fields, static fn (Field $field) => self::isShort($field));
 
         return match (true) {
+            $this->fields === [] => RepeaterLayout::Blocks,
             count($this->fields) === 1 && $short !== [] => RepeaterLayout::List,
             count($this->fields) <= 4 && count($short) === count($this->fields) => RepeaterLayout::Table,
             default => RepeaterLayout::Blocks,
@@ -154,12 +218,19 @@ final class Repeater extends Field
 
     /**
      * Keeps only the child paths of every row; anything else from the browser is dropped.
+     * Record rows (->rowKey()) are the server's rows in the browser's order, with the browser's
+     * values of the fields only.
      *
      * @return list<array<string, mixed>>
      */
     public function sanitize(mixed $value, mixed $current = null): array
     {
         $before = is_array($current) ? array_values($current) : [];
+
+        if ($this->rowKey !== null) {
+            return $this->sanitizeRecords(is_array($value) ? array_values($value) : [], $before);
+        }
+
         $rows = [];
 
         foreach (is_array($value) ? array_values($value) : [] as $index => $row) {
@@ -184,6 +255,10 @@ final class Repeater extends Field
     {
         $rows = array_values((array) data_get($context->state, $this->path()));
 
+        if ($this->rowKey === null && ($this->summary !== null || $this->rowActions !== null)) {
+            throw new VandaException("Repeater [{$this->path()}] has ->summary() or ->rowActions() without ->rowKey(): give its rows a key (->rowKey('uid')), so a row's nodes follow it when the user moves it.");
+        }
+
         return [
             'fields' => array_map(function (Field $field) use ($context, $rows): array {
                 $schema = $field->toSchema($context);
@@ -199,7 +274,100 @@ final class Repeater extends Field
             'layout' => $this->resolvedLayout()->value,
             'itemLabel' => $this->itemLabel,
             'collapsed' => $this->collapsed,
+            'rowKey' => $this->rowKey,
+            'records' => $this->records($context, $rows),
         ];
+    }
+
+    /**
+     * @param list<mixed> $value rows from the browser
+     * @param list<mixed> $before rows the server had
+     * @return list<array<string, mixed>>
+     */
+    private function sanitizeRecords(array $value, array $before): array
+    {
+        $server = [];
+        foreach ($before as $row) {
+            $key = is_array($row) ? $this->keyOf($row) : null;
+            if ($key !== null) {
+                $server[$key] ??= $row;
+            }
+        }
+
+        $rows = [];
+        foreach ($value as $row) {
+            $key = is_array($row) ? $this->keyOf($row) : null;
+            // a key the server did not give, or one already taken (a row cannot be copied in the browser)
+            if ($key === null || ! isset($server[$key])) {
+                continue;
+            }
+
+            $clean = $server[$key];
+            unset($server[$key]);
+
+            foreach ($this->fields as $field) {
+                $item = data_get($row, $field->path());
+                if ($field->isEditable() && $item !== null) {
+                    data_set($clean, $field->path(), $field->sanitize($item, data_get($clean, $field->path())));
+                }
+            }
+            $rows[] = $clean;
+        }
+
+        return $this->max === null ? $rows : array_slice($rows, 0, $this->max);
+    }
+
+    /**
+     * The nodes of every record row by its key: `summary` and `actions`.
+     *
+     * @param list<mixed> $rows
+     * @return array<string, array<string, mixed>>|null
+     */
+    private function records(SchemaContext $context, array $rows): ?array
+    {
+        if ($this->rowKey === null || ($this->summary === null && $this->rowActions === null)) {
+            return null;
+        }
+
+        $id = $this->getId() ?? $this->path();
+        $records = [];
+
+        foreach ($rows as $row) {
+            $key = is_array($row) ? $this->keyOf($row) : null;
+            if ($key === null || isset($records[$key])) {
+                continue;
+            }
+
+            $entry = [];
+            $summary = $this->summary !== null ? ($this->summary)($row) : null;
+            if ($summary instanceof Node && $summary->isVisible()) {
+                $entry['summary'] = $summary->id($id.'.'.$key.'.summary')->toSchema($context);
+            }
+
+            if ($this->rowActions !== null) {
+                $actions = [];
+                foreach (array_values(($this->rowActions)($row)) as $index => $action) {
+                    if ($action instanceof Node && $action->isVisible()) {
+                        $actions[] = $action->id($id.'.'.$key.'.actions.'.$index)->toSchema($context);
+                    }
+                }
+                $entry['actions'] = $actions;
+            }
+
+            $records[$key] = $entry;
+        }
+
+        return $records;
+    }
+
+    /**
+     * @param array<mixed> $row
+     */
+    private function keyOf(array $row): ?string
+    {
+        $key = data_get($row, (string) $this->rowKey);
+
+        return is_string($key) || is_int($key) ? (string) $key : null;
     }
 
     /**

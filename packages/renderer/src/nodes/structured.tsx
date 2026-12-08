@@ -42,6 +42,10 @@ type RepeaterNode = FieldNode & {
   itemLabel?: string;
   /** Repeater::collapsed(): blocks open folded (but rows with errors and new ones). */
   collapsed?: boolean;
+  /** Repeater::rowKey(): rows are records the server keeps; the browser only reorders and removes them. */
+  rowKey?: string;
+  /** The nodes of every record row by its key: ->summary() and ->rowActions(). */
+  records?: Record<string, { summary?: UiNode; actions?: UiNode[] }>;
 };
 
 const same = (a?: string | null, b?: string | null) => Boolean(a && b && a.trim().toLowerCase() === b.trim().toLowerCase());
@@ -185,7 +189,9 @@ export function RepeaterField({ node }: { node: RepeaterNode }) {
   const blockTitle = useContext(BlockTitleContext);
   const rows = (Array.isArray(field.value) ? field.value : []) as Row[];
   const templates = node.fields ?? [];
-  const canAdd = !field.disabled && (node.max === undefined || rows.length < node.max);
+  // Records come from the server: no «Добавить», «Дублировать» or «Добавить ниже» in the browser.
+  const records = node.rowKey !== undefined;
+  const canAdd = !field.disabled && !records && (node.max === undefined || rows.length < node.max);
   // A table of inputs does not fit a phone: its rows become blocks there.
   const layout = node.layout === 'table' && mobile ? 'blocks' : (node.layout ?? 'blocks');
   const listName = node.label ?? blockTitle ?? undefined;
@@ -304,7 +310,7 @@ export function RepeaterField({ node }: { node: RepeaterNode }) {
 
   return (
     <div role="group" aria-labelledby={node.label ? labelId : undefined} className="flex flex-col gap-2" data-vanda-path={node.path} {...nodeAttributes(node)}>
-      {(node.label || tip || (layout === 'blocks' && rows.length > 1)) && (
+      {(node.label || tip || (!records && layout === 'blocks' && rows.length > 1)) && (
         <div className="flex min-h-6 items-center justify-between gap-2">
           {node.label ? (
             <span id={labelId} className={cx('flex items-center gap-1 text-[13px] font-medium', same(node.label, blockTitle) && 'sr-only')}>
@@ -315,7 +321,7 @@ export function RepeaterField({ node }: { node: RepeaterNode }) {
             <span />
           )}
           <span className="flex items-center gap-1">
-            {layout === 'blocks' && rows.length > 1 && (
+            {!records && layout === 'blocks' && rows.length > 1 && (
               <button
                 type="button"
                 className={cx(buttonClass('ghost', 'sm'), 'h-6 px-1.5 text-[12.5px] text-fg-3')}
@@ -333,7 +339,7 @@ export function RepeaterField({ node }: { node: RepeaterNode }) {
       )}
 
       {/* The column names are for the eyes (every input has its own label); a column's «i» is for everyone. */}
-      {layout === 'table' && rows.length > 0 && (
+      {!records && layout === 'table' && rows.length > 0 && (
         <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-fg-3">
           {!field.disabled && <span aria-hidden="true" className="w-9 shrink-0 md:w-8" />}
           {templates.map((template) => (
@@ -353,7 +359,8 @@ export function RepeaterField({ node }: { node: RepeaterNode }) {
         <ol className={cx('flex flex-col', layout === 'blocks' ? '' : 'gap-2')}>
           {rows.map((row, index) => {
             const key = keys[index]!;
-            const closed = layout === 'blocks' && folded.has(key) && !withErrors.has(index);
+            const record = records ? node.records?.[String(row[node.rowKey!] ?? '')] : undefined;
+            const closed = !records && layout === 'blocks' && folded.has(key) && !withErrors.has(index);
             const summary = layout === 'blocks' ? rowSummary(row, templates) : '';
             const bodyId = `${labelId}-${key}`;
             return (
@@ -381,11 +388,61 @@ export function RepeaterField({ node }: { node: RepeaterNode }) {
                 }
                 className={cx(
                   'bg-surface',
-                  layout === 'blocks' ? cx('flex flex-col', index > 0 && 'border-t border-line', closed ? 'py-1.5' : 'pt-1.5 pb-4', index === 0 && 'pt-0') : 'flex items-start gap-1.5',
+                  records
+                    ? cx('flex flex-col py-2', index > 0 && 'border-t border-line', index === 0 && 'pt-0')
+                    : layout === 'blocks'
+                      ? cx('flex flex-col', index > 0 && 'border-t border-line', closed ? 'py-1.5' : 'pt-1.5 pb-4', index === 0 && 'pt-0')
+                      : 'flex items-start gap-1.5',
                   drag?.from === index && 'rounded-lg shadow-pop',
                 )}
               >
-                {layout === 'blocks' ? (
+                {records ? (
+                  <>
+                    {/* A record row: what the server drew for it, its buttons, «⋯» to move it, «×» to remove it. */}
+                    <div className="flex items-center gap-2">
+                      {grip(index)}
+                      <div className="min-w-0 flex-1">
+                        {record?.summary ? <NodeView node={record.summary} /> : <span className="text-[13.5px] font-medium text-fg-2">{rowName(index)}</span>}
+                      </div>
+                      {withErrors.has(index) && (
+                        <span className="flex shrink-0 items-center gap-1 text-[12.5px] text-danger-fg">
+                          <Icon name="alert" className="size-3.5" />
+                          {t('rowHasErrors')}
+                        </span>
+                      )}
+                      {record?.actions && record.actions.length > 0 && (
+                        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                          {record.actions.map((action) => (
+                            <NodeView key={action.id} node={action} compact />
+                          ))}
+                        </div>
+                      )}
+                      {!field.disabled && (
+                        <RowMenu
+                          name={rowName(index)}
+                          first={index === 0}
+                          last={index === rows.length - 1}
+                          canAdd={false}
+                          onDuplicate={() => duplicate(index)}
+                          onAddBelow={() => insert(index + 1)}
+                          onMove={(to) => move(index, to === 'up' ? index - 1 : index + 1)}
+                        />
+                      )}
+                      {removeButton(index)}
+                    </div>
+                    {templates.length > 0 && (
+                      <div className="@container pt-2 pl-10">
+                        <div className="grid gap-x-3 gap-y-(--v-stack) @xl:grid-cols-2">
+                          {templates.map((template, column) => (
+                            <div key={template.path} className={cx('min-w-0', wide[column] && '@xl:col-span-2')}>
+                              {child(template, index, false)}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : layout === 'blocks' ? (
                   <>
                     <div className="flex items-center gap-0.5">
                       {grip(index)}
@@ -447,7 +504,7 @@ export function RepeaterField({ node }: { node: RepeaterNode }) {
         </ol>
       )}
 
-      {!field.disabled && (canAdd || node.max !== undefined) && (
+      {!field.disabled && !records && (canAdd || node.max !== undefined) && (
         <div className={cx('flex items-center gap-3', layout === 'blocks' ? rows.length > 0 && 'border-t border-line pt-3' : rows.length > 0 && 'pl-[42px] md:pl-[38px]')}>
           {canAdd ? (
             <button type="button" className={cx(buttonClass('ghost', 'sm'), '-ml-2.5 text-fg-2')} onClick={() => insert(rows.length)}>

@@ -134,7 +134,7 @@
     "src": "src/assets/auth-background.webp"
   },
   "src/main.tsx": {
-    "file": "vanda-x706M5pP.js",
+    "file": "vanda-BpTP3UMO.js",
     "name": "main",
     "src": "src/main.tsx",
     "isEntry": true,
@@ -192,7 +192,7 @@
     ]
   },
   "src/nodes/cropper.tsx": {
-    "file": "vanda-cropper-dwr1U_fT.js",
+    "file": "vanda-cropper-C-2YWipT.js",
     "name": "cropper",
     "src": "src/nodes/cropper.tsx",
     "isDynamicEntry": true,
@@ -224,7 +224,7 @@
     ]
   },
   "src/nodes/richtext.tsx": {
-    "file": "vanda-richtext-FKfNPTiw.js",
+    "file": "vanda-richtext-B1uJ3Sey.js",
     "name": "richtext",
     "src": "src/nodes/richtext.tsx",
     "isDynamicEntry": true,
@@ -257,7 +257,7 @@
     "isDynamicEntry": true
   },
   "src/nodes/tinymce.tsx": {
-    "file": "vanda-tinymce-DaRjfugh.js",
+    "file": "vanda-tinymce-CFXIQlto.js",
     "name": "tinymce",
     "src": "src/nodes/tinymce.tsx",
     "isDynamicEntry": true,
@@ -278,7 +278,7 @@
     ]
   },
   "src/nodes/tree.tsx": {
-    "file": "vanda-tree-BnqaOCbH.js",
+    "file": "vanda-tree-Sc545HTt.js",
     "name": "tree",
     "src": "src/nodes/tree.tsx",
     "isDynamicEntry": true,
@@ -290,7 +290,7 @@
     ]
   },
   "style.css": {
-    "file": "vanda-B7WZD2Wp.css",
+    "file": "vanda-DtLlncY1.css",
     "src": "style.css"
   }
 }
