@@ -151,7 +151,37 @@ final class ScreenRuntime
             return [422, ['errors' => [$path => $exception->validator->errors()->all()]]];
         }
 
-        return [200, [...$attachment->toUpload(), 'value' => $field->valueOf($attachment)]];
+        return [200, $field->describeFile($attachment)];
+    }
+
+    /**
+     * Saves the name, alternative text and description of a file in an Upload field with ->details()
+     * (JSON request with type=file). The browser's values are applied first, so the file may be one
+     * just uploaded; only a file the field holds after that, checked by Upload::sanitize(), is touched.
+     *
+     * @param array<string, mixed> $client
+     * @param array<string, mixed> $details
+     * @return array{0: int, 1: array<string, mixed>} HTTP status and JSON body
+     */
+    public function saveFile(array $client, string $path, mixed $value, array $details): array
+    {
+        $this->applyClientState($client);
+        $field = $this->editableField($path);
+
+        if (! $field instanceof Upload || ! $field->hasDetails()) {
+            throw new HttpException(404, "There is no editable Upload field with ->details() [{$path}] on ".$this->screen::class.'.');
+        }
+
+        $attachment = $field->attachmentIn(data_get($this->state(), $path), $value)
+            ?? throw new HttpException(404, "The Upload field [{$path}] on ".$this->screen::class.' does not hold this file.');
+
+        try {
+            $field->saveDetails($attachment, $details);
+        } catch (ValidationException $exception) {
+            return [422, ['errors' => $exception->errors()]];
+        }
+
+        return [200, $field->describeFile($attachment)];
     }
 
     /**

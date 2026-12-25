@@ -23,6 +23,8 @@ use Illuminate\Support\Str;
  * @property string $disk
  * @property ?int $user_id
  * @property ?string $group
+ * @property ?string $alt
+ * @property ?string $description
  */
 class Attachment extends Model
 {

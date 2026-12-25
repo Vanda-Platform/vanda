@@ -83,6 +83,21 @@ export interface UploadResult {
   url?: string | null;
   /** What the field keeps: the id or the URL (Upload::target()). */
   value: number | string;
+  /** Sent by a field with Upload::details(). */
+  alt?: string | null;
+  description?: string | null;
+}
+
+/** What the "File details" window of an Upload field with ->details() edits. */
+export interface FileDetails {
+  name: string;
+  alt: string;
+  description: string;
+}
+
+/** Saves the details of a file the field holds (ScreenRuntime::saveFile()); answers with the file as it is now. */
+export function saveFile(page: Page, field: string, file: number | string, details: FileDetails) {
+  return post<UploadResult & { errors?: Partial<Record<keyof FileDetails, string[]>> }>(page, { type: 'file', snapshot: page.snapshot, state: page.state, field, file, details });
 }
 
 /**

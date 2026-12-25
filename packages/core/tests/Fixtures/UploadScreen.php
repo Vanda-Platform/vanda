@@ -26,6 +26,9 @@ final class UploadScreen extends Screen
 
     public ?int $any = null;
 
+    /** @var list<int> */
+    public array $archive = [];
+
     public ?int $logo = null;
 
     public string $body = '';
@@ -44,15 +47,16 @@ final class UploadScreen extends Screen
     {
         return [
             Upload::make('cover')->image()->maxSize(1),
-            Upload::make('files')->multiple()->accept('.pdf,.txt')->maxFiles(2)->group('docs'),
+            Upload::make('files')->multiple()->accept('.pdf,.txt')->maxFiles(2)->group('docs')->details(),
             Upload::make('photo')->image()->target(UploadTarget::RelativeUrl)->directory('photos')
                 ->crop(Crop::size(556, 322)->label('Preview'), Crop::ratio(1, 1)->label('Square')->maxWidth(1200)->minSize(300, 300))
                 ->customCrop(),
             Upload::make('any'),
+            Upload::make('archive')->multiple()->details()->readonly(),
             Upload::make('logo')->accept('.svg'),
             RichText::make('body')->uploads(1),
             RichText::make('note'),
-            Repeater::make('slides')->fields([Input::make('title'), Upload::make('image')->image()]),
+            Repeater::make('slides')->fields([Input::make('title'), Upload::make('image')->image()->details()]),
         ];
     }
 

@@ -177,8 +177,8 @@ final class ShowcaseScreen extends Screen
                         Code::make('form.config')->label('settings.json')->language(CodeLanguage::Json),
                     ]),
                     Layout::section('Загрузка файлов', 'Файлы ложатся в таблицу attachments, как в Orchid. Фото в поле картинок браузер пережимает в WebP до отправки; документы остаются как есть.')->schema([
-                        Upload::make('form.gallery')->label('Фотографии')->image()->multiple()->maxFiles(6),
-                        Upload::make('form.attachments')->label('Вложения')->multiple()->maxFiles(5)->accept('image/*,.pdf,.xlsx'),
+                        Upload::make('form.gallery')->label('Фотографии')->image()->multiple()->maxFiles(6)->details(),
+                        Upload::make('form.attachments')->label('Вложения')->multiple()->maxFiles(5)->accept('image/*,.pdf,.xlsx')->details(),
                     ]),
                     Layout::section('Картинка с обрезкой', 'Размеры заданы в коде; свои размеры пользователь вводит в окне обрезки, браузер их запоминает. В поле хранится URL, как Cropper ->targetRelativeUrl().')->schema([
                         Upload::make('form.cover')->label('Обложка')->image()->maxSize(5)

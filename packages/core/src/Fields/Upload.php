@@ -61,6 +61,8 @@ final class Upload extends Field
 
     private ?string $directory = null;
 
+    private bool $details = false;
+
     /** WebP quality (1–100) set with ->webp(), false after ->keepFormat(), null: the default (see webpQuality()). */
     private int|false|null $webp = null;
 
@@ -247,6 +249,29 @@ final class Upload extends Field
         return $this;
     }
 
+    /**
+     * Every file gets a "File details" window: the name shown to people, the alternative text of a
+     * picture, a description and the link to the file (Orchid's "File Information"):
+     *
+     *     Upload::make('form.files')->multiple()->group('files')->details()
+     *
+     * They are columns of the attachment (`original_name`, `alt`, `description`): the file on the disk
+     * and its address stay as they are. The window saves at once, not with the page's button, and like
+     * the upload itself it is open to whoever may edit this field: make the field ->readonly() for those
+     * who may only look. A URL with no attachment behind it has nothing to edit.
+     */
+    public function details(bool $details = true): static
+    {
+        $this->details = $details;
+
+        return $this;
+    }
+
+    public function hasDetails(): bool
+    {
+        return $this->details;
+    }
+
     /** Never stored: a web server could run them, or they rewrite its rules (any "php" with digits too). */
     private const FORBIDDEN = ['php', 'phtml', 'phtm', 'phar', 'pht', 'phps', 'cgi', 'pl', 'py', 'rb', 'sh', 'asp', 'aspx', 'jsp', 'jspx', 'htaccess', 'htpasswd'];
 
@@ -293,6 +318,63 @@ final class Upload extends Field
     }
 
     /**
+     * The attachment behind one of the field's values, or null when the field does not hold this value.
+     *
+     * @param mixed $current what the field holds now
+     */
+    public function attachmentIn(mixed $current, mixed $value): ?Attachment
+    {
+        $wanted = $this->normalize([$value]);
+
+        return $wanted !== [] && in_array($wanted[0], $this->normalize((array) $current), true)
+            ? ($this->attachmentsFor($wanted)[0] ?? null)
+            : null;
+    }
+
+    /**
+     * Saves what the "File details" window sent (see details()).
+     *
+     * @param array<string, mixed> $details
+     *
+     * @throws ValidationException
+     */
+    public function saveDetails(Attachment $attachment, array $details): void
+    {
+        $data = Validator::make($details, [
+            'name' => ['required', 'string', 'max:255'],
+            'alt' => ['nullable', 'string', 'max:255'],
+            'description' => ['nullable', 'string', 'max:2000'],
+        ], [], [
+            'name' => __('vanda::upload.name'),
+            'alt' => __('vanda::upload.alt'),
+            'description' => __('vanda::upload.description'),
+        ])->validate();
+
+        $blank = static fn (string $key): ?string => trim((string) ($data[$key] ?? '')) === '' ? null : trim((string) $data[$key]);
+
+        $attachment->update([
+            'original_name' => trim($data['name']),
+            // Only pictures have an alternative text; the window does not ask for it elsewhere.
+            ...($attachment->isImage() ? ['alt' => $blank('alt')] : []),
+            'description' => $blank('description'),
+        ]);
+    }
+
+    /**
+     * What the browser shows for one attachment of this field.
+     *
+     * @return array<string, mixed>
+     */
+    public function describeFile(Attachment $attachment): array
+    {
+        return [
+            ...$attachment->toUpload(),
+            ...($this->details ? ['alt' => $attachment->alt, 'description' => $attachment->description] : []),
+            'value' => $this->valueOf($attachment),
+        ];
+    }
+
+    /**
      * What this field keeps for the attachment: its id or its URL (see target()).
      */
     public function valueOf(Attachment $attachment): int|string|null
@@ -322,7 +404,7 @@ final class Upload extends Field
         return array_values(array_map(function (int|string $value) use ($found): array {
             $attachment = $found[(string) $value] ?? null;
             if ($attachment !== null) {
-                return [...$attachment->toUpload(), 'value' => $value];
+                return $this->describeFile($attachment);
             }
 
             $name = basename((string) parse_url((string) $value, PHP_URL_PATH));
@@ -367,6 +449,10 @@ final class Upload extends Field
 
     protected function fieldProperties(SchemaContext $context): array
     {
+        if ($this->details && $this->avatar !== null) {
+            throw new VandaException("Upload [{$this->path()}] is an ->avatar(), which has no list of files to open ->details() from. Remove ->details(), or use ->image() instead of ->avatar().");
+        }
+
         return [
             'multiple' => $this->multiple,
             'accept' => $this->accept,
@@ -377,6 +463,7 @@ final class Upload extends Field
             'crop' => $this->crops === [] ? null : array_map(static fn (Crop $crop) => $crop->toSchema(), $this->crops),
             'customCrop' => $this->customCrop,
             'webp' => $this->webpQuality(),
+            'details' => $this->details,
         ];
     }
 

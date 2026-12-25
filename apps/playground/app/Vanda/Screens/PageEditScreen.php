@@ -95,8 +95,8 @@ final class PageEditScreen extends Screen
             ]),
             Layout::section('Медиа', 'Обложка для анонсов и файлы, которые можно скачать со страницы.')->schema([
                 Layout::grid([
-                    Upload::make('form.cover')->label('Обложка')->image()->maxSize(5)->group('cover'),
-                    Upload::make('form.files')->label('Файлы')->multiple()->accept('.pdf,.xlsx,.docx,.zip')->maxFiles(10)->group('files'),
+                    Upload::make('form.cover')->label('Обложка')->image()->maxSize(5)->group('cover')->details(),
+                    Upload::make('form.files')->label('Файлы')->multiple()->accept('.pdf,.xlsx,.docx,.zip')->maxFiles(10)->group('files')->details(),
                 ]),
             ]),
             Layout::section('Для разработчиков', 'Заметки редакции и настройки шаблона.')->schema([

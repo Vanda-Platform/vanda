@@ -15,7 +15,8 @@ use Vanda\Screen\ScreenRuntime;
 /**
  * Serves every route registered with Route::screen():
  * GET renders the page (HTML shell or JSON IR), POST runs a reaction or an action,
- * stores an upload, finds the options of a Relation field or saves the columns a user hid in a table.
+ * stores an upload, saves the details of an uploaded file, finds the options of a Relation field or
+ * saves the columns a user hid in a table.
  */
 final class ScreenController
 {
@@ -56,6 +57,7 @@ final class ScreenController
         return match ($payload['type'] ?? null) {
             'react' => new JsonResponse($runtime->react($client)),
             'options' => new JsonResponse($runtime->options($client, (string) ($payload['field'] ?? ''), (string) ($payload['query'] ?? ''))),
+            'file' => new JsonResponse(...$this->flip($runtime->saveFile($client, (string) ($payload['field'] ?? ''), $payload['file'] ?? null, (array) ($payload['details'] ?? [])))),
             'columns' => new JsonResponse($runtime->saveColumns((string) ($payload['table'] ?? ''), $payload['hidden'] ?? [])),
             'action' => new JsonResponse(...$this->flip($runtime->act(
                 (string) ($payload['action'] ?? ''),
@@ -66,7 +68,7 @@ final class ScreenController
                 (bool) ($payload['bulk'] ?? false),
                 isset($payload['inputs']) ? (array) $payload['inputs'] : null,
             ))),
-            default => abort(400, 'Unknown Vanda request type. Expected "react", "action", "options" or "columns".'),
+            default => abort(400, 'Unknown Vanda request type. Expected "react", "action", "options", "file" or "columns".'),
         };
     }
 

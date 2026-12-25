@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useId, useRef, useState, type DragEvent } from 'react';
 import { getPath } from '../expr';
+import { fileType } from '../fileName';
 import { lang, t } from '../i18n';
 import { useStore } from '../store';
 import { upload, type UploadResult } from '../transport';
@@ -8,6 +9,7 @@ import { convertible, toWebp } from '../webp';
 import type { FieldNode } from '../types';
 import type { CropPreset } from './cropper';
 import { FieldFrame, useField } from './fields';
+import { FileDetailsDialog } from './fileDetails';
 import { Lightbox } from './lightbox';
 
 // The cropper (and cropperjs) loads only when an image is about to be cropped.
@@ -26,6 +28,8 @@ type UploadNode = FieldNode & {
   customCrop?: boolean;
   /** Upload::webp(): pictures are re-encoded as WebP at this quality before they are sent. */
   webp?: number | null;
+  /** Upload::details(): the name, alternative text and description of every file can be edited. */
+  details?: boolean;
 };
 
 /** An attachment id, or its URL with Upload::target(). */
@@ -87,20 +91,18 @@ function typeLabel(raw: string): string {
   return (type.startsWith('.') ? type.slice(1) : (type.split('/').pop() ?? type)).toUpperCase();
 }
 
-const extension = (name: string) => (name.includes('.') ? name.split('.').pop()!.slice(0, 4).toUpperCase() : 'FILE');
-
 /** Pictures a canvas can crop: not SVG (vector) and not GIF (animation would be lost). */
 const croppable = (mime: string | undefined) => Boolean(mime?.startsWith('image/')) && mime !== 'image/svg+xml' && mime !== 'image/gif';
 
 const toValues = (value: unknown): Value[] => (Array.isArray(value) ? value : value === null || value === undefined || value === '' ? [] : [value]).filter((item): item is Value => typeof item === 'number' || typeof item === 'string');
 
-function FileBadge({ name, mime, url }: { name: string; mime?: string; url?: string | null }) {
+function FileBadge({ name, mime, url, extension }: { name: string; mime?: string; url?: string | null; extension?: string | null }) {
   if (url && mime?.startsWith('image/')) {
     return <img src={url} alt="" className="size-10 shrink-0 rounded-lg border border-line object-cover" />;
   }
   return (
     <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-lg bg-surface-2 font-mono text-[10.5px] font-semibold text-fg-2">
-      {extension(name)}
+      {fileType(name, extension)}
     </span>
   );
 }
@@ -122,6 +124,8 @@ export function UploadField({ node }: { node: UploadNode }) {
   const [crops, setCrops] = useState<Crop[]>([]);
   const [over, setOver] = useState(false);
   const [viewing, setViewing] = useState<number | null>(null);
+  /** The file whose details are open (Upload::details()). */
+  const [editing, setEditing] = useState<UploadResult | null>(null);
   const cropping = Boolean(node.crop?.length);
 
   // Files described by the server (on load and after a refresh) join the ones uploaded here.
@@ -237,6 +241,23 @@ export function UploadField({ node }: { node: UploadNode }) {
     if (index >= 0) setViewing(index);
   };
   const viewer = viewing !== null && <Lightbox images={images} start={viewing} onClose={() => setViewing(null)} />;
+
+  // A URL stored before Vanda has no attachment behind it, so nothing to keep the details in.
+  const editable = (file: UploadResult | undefined): file is UploadResult => Boolean(node.details) && !field.disabled && file?.id !== undefined;
+  const detailsButton = (file: UploadResult) => (
+    <button type="button" aria-label={t('editFile', { name: file.name })} title={t('fileDetails')} onClick={() => setEditing(file)} className={iconButton}>
+      <Icon name="pencil" />
+    </button>
+  );
+  const detailsDialog = editing && (
+    <FileDetailsDialog
+      key={String(editing.value)}
+      path={node.path}
+      file={editing}
+      onSaved={(file) => setKnown((current) => ({ ...current, [String(file.value)]: file }))}
+      onClose={() => setEditing(null)}
+    />
+  );
 
   const remove = (value: Value) => {
     const next = currentValues().filter((entry) => String(entry) !== String(value));
@@ -396,6 +417,7 @@ export function UploadField({ node }: { node: UploadNode }) {
                   <Icon name="upload" />
                   <span className="hidden @[30rem]:inline">{t('replace')}</span>
                 </button>
+                {editable(picture) && detailsButton(picture)}
                 <button type="button" aria-label={t('removeFile', { name: picture.name })} onClick={() => remove(values[0]!)} className={iconButton}>
                   <Icon name="trash" />
                 </button>
@@ -416,7 +438,7 @@ export function UploadField({ node }: { node: UploadNode }) {
                       <FileBadge name={name} mime={file.mime} url={file.url} />
                     </button>
                   ) : (
-                    <FileBadge name={name} mime={file?.mime} url={file?.url} />
+                    <FileBadge name={name} mime={file?.mime} url={file?.url} extension={file?.extension} />
                   )}
                   <div className="flex min-w-0 flex-1 flex-col">
                     {file?.url && file.mime.startsWith('image/') ? (
@@ -437,6 +459,7 @@ export function UploadField({ node }: { node: UploadNode }) {
                       <Icon name="crop" />
                     </button>
                   )}
+                  {editable(file) && detailsButton(file)}
                   {!field.disabled && (
                     <button type="button" aria-label={t('removeFile', { name })} onClick={() => remove(value)} className={iconButton}>
                       <Icon name="trash" />
@@ -490,6 +513,7 @@ export function UploadField({ node }: { node: UploadNode }) {
       )}
       {cropDialog}
       {viewer}
+      {detailsDialog}
     </FieldFrame>
   );
 }

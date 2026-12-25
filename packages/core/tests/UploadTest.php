@@ -180,3 +180,80 @@ it('stores a WebP picture the browser made under its own extension', function ()
 
     expect($value)->toEndWith('.webp');
 });
+
+/** What the "File details" window sends: the page's own state and snapshot with the changes of the test. */
+function saveFile(string $field, mixed $file, array $details, array $state = []): Illuminate\Testing\TestResponse
+{
+    $page = test()->getJson('/admin/upload', ['X-Vanda' => 'true'])->json();
+
+    return test()->postJson('/admin/upload', [
+        'type' => 'file', 'field' => $field, 'file' => $file, 'details' => $details,
+        'snapshot' => $page['snapshot'], 'state' => [...$page['state'], ...$state],
+    ], ['X-Vanda' => 'true']);
+}
+
+it('saves the name and description of a file and leaves the file where it is', function () {
+    $uploaded = upload('files', UploadedFile::fake()->create('example.pdf', 1, 'application/pdf'))->assertOk();
+    $id = $uploaded->json('id');
+
+    expect($uploaded->json())->toHaveKeys(['alt', 'description']);
+
+    saveFile('files', $id, ['name' => ' Инструкция OptiBond ', 'alt' => 'not a picture', 'description' => '  '], ['files' => [$id]])
+        ->assertOk()
+        ->assertJson(['id' => $id, 'name' => 'Инструкция OptiBond', 'description' => null, 'extension' => 'pdf', 'url' => $uploaded->json('url'), 'value' => $id]);
+
+    $attachment = Attachment::query()->findOrFail($id);
+    expect($attachment->original_name)->toBe('Инструкция OptiBond')
+        ->and($attachment->alt)->toBeNull()
+        ->and($attachment->url())->toBe($uploaded->json('url'));
+    Storage::disk('public')->assertExists($attachment->relativePath());
+});
+
+it('saves the alternative text of a picture in a repeater row', function () {
+    $id = upload('slides.0.image', UploadedFile::fake()->image('slide.jpg'))->json('id');
+
+    saveFile('slides.1.image', $id, ['name' => 'slide.jpg', 'alt' => 'Врач у кресла', 'description' => 'Для главной'], ['slides' => [['title' => 'One'], ['title' => 'Two', 'image' => $id]]])
+        ->assertOk()->assertJson(['alt' => 'Врач у кресла', 'description' => 'Для главной']);
+
+    expect(Attachment::query()->findOrFail($id)->only('alt', 'description'))->toBe(['alt' => 'Врач у кресла', 'description' => 'Для главной']);
+});
+
+it('checks the details of a file', function () {
+    $id = upload('files', UploadedFile::fake()->create('a.txt', 1, 'text/plain'))->json('id');
+
+    saveFile('files', $id, ['name' => '   '], ['files' => [$id]])->assertStatus(422)->assertJsonStructure(['errors' => ['name']]);
+    saveFile('files', $id, ['name' => str_repeat('a', 256), 'description' => str_repeat('b', 2001)], ['files' => [$id]])
+        ->assertStatus(422)->assertJsonStructure(['errors' => ['name', 'description']]);
+    saveFile('files', $id, ['name' => ['x']], ['files' => [$id]])->assertStatus(422);
+
+    expect(Attachment::query()->findOrFail($id)->original_name)->toBe('a.txt');
+});
+
+it('saves the details only of files the field holds, in a field that has details', function () {
+    $mine = upload('files', UploadedFile::fake()->create('a.txt', 1, 'text/plain'))->json('id');
+    $foreign = Attachment::query()->create(['name' => 'x', 'original_name' => 'x.pdf', 'mime' => 'application/pdf', 'path' => '2026/', 'user_id' => 999])->id;
+    $details = ['name' => 'Renamed'];
+
+    // Another user's file, a file the field does not hold, no file at all.
+    saveFile('files', $foreign, $details, ['files' => [$foreign]])->assertNotFound();
+    saveFile('files', $mine, $details, ['files' => []])->assertNotFound();
+    saveFile('files', null, $details, ['files' => [$mine]])->assertNotFound();
+    // A field without ->details(), a read-only one, one that is not there.
+    saveFile('any', $mine, $details, ['any' => $mine])->assertNotFound();
+    saveFile('archive', $mine, $details, ['archive' => [$mine]])->assertNotFound();
+    saveFile('missing', $mine, $details)->assertNotFound();
+
+    expect(Attachment::query()->pluck('original_name')->all())->toBe(['a.txt', 'x.pdf']);
+});
+
+it('sends the details to the browser only when the field shows them', function () {
+    $id = upload('files', UploadedFile::fake()->create('a.txt', 1, 'text/plain'))->json('id');
+    $screen = Panel::test(UploadScreen::class)->set('files', [$id])->set('any', $id)->call('save');
+
+    expect($screen->node('files'))->toHaveKey('details', true)
+        ->and($screen->node('files')['files'][0])->toHaveKeys(['alt', 'description'])
+        ->and($screen->node('any'))->not->toHaveKey('details')
+        ->and($screen->node('any')['files'][0])->not->toHaveKey('description')
+        ->and(fn () => Vanda\Fields\Upload::make('a')->avatar('Ivan')->details()->toSchema(new Vanda\Schema\SchemaContext(new UploadScreen, [])))
+        ->toThrow(Vanda\VandaException::class, 'Remove ->details()');
+});

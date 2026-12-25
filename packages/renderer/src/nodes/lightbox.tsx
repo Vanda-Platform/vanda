@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import { useCopy } from '../copy';
+import { downloadName } from '../fileName';
 import { t } from '../i18n';
 import { cx, Icon } from '../ui';
 import { formatSize } from './upload';
@@ -9,6 +10,7 @@ export interface ViewedImage {
   url: string;
   name: string;
   size?: number | null;
+  extension?: string | null;
 }
 
 /** The address to share: relative URLs from the server become absolute. */
@@ -59,7 +61,7 @@ export function Lightbox({ images, start, onClose }: { images: ViewedImage[]; st
               <Icon name={copied ? 'check' : 'copy'} />
               {copied ? t('linkCopied') : t('copyLink')}
             </button>
-            <a className={tool} href={image.url} download={image.name}>
+            <a className={tool} href={image.url} download={downloadName(image.name, image.extension)}>
               <Icon name="download" />
               {t('download')}
             </a>
